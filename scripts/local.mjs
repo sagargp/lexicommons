@@ -33,6 +33,21 @@ const WRANGLER = join(APP, "node_modules", ".bin", "wrangler");
 const DB = "lexicommons";
 const LIBRARY = "lexicommons-library";
 
+// Served at a real https address instead (a container behind a reverse proxy; docs/self-host-server.md): LEXICOMMONS_ORIGIN is the
+// address people open, https://<host>, and passkeys are made for its host. LEXICOMMONS_IP is the address the server listens on
+// (0.0.0.0 in a container). Unset, it's this computer's copy as before.
+function servedAt() {
+  const value = process.env.LEXICOMMONS_ORIGIN?.trim();
+  if (!value) return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {}
+  if (!url || url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password)
+    stop(`LEXICOMMONS_ORIGIN must be an https address with nothing after the host, such as https://lexicommons.example.org; it's ${value}.`);
+  return { origin: url.origin, host: url.host, rpId: url.hostname };
+}
+
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
 const option = (name) => (flag(name) ? argv[argv.indexOf(`--${name}`) + 1] : undefined);
@@ -172,7 +187,9 @@ async function run() {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) stop("--port needs a port number from 1024 to 65535.");
   if (flag("port") && !(await isFree(port))) stop(`Port ${port} is in use. Pick another with --port.`);
   while (!(await isFree(port))) port++;
-  const origin = `http://localhost:${port}`;
+  const served = servedAt();
+  const here = `http://localhost:${port}`;
+  const origin = served?.origin ?? here;
   copy.port = port;
   copy.signing ??= randomBytes(32).toString("hex");
   save(copy);
@@ -182,9 +199,14 @@ async function run() {
   await seedLibrary(copy);
 
   // The main site's config, with what's different here as variables. No store's app is registered for this address.
-  const args = ["dev", "--port", String(port), "--local-upstream", `localhost:${port}`, "--persist-to", STATE, "--log-level", "warn",
-    "--var", "GATE_ENABLED:false", "--var", `PUBLIC_ORIGIN:${origin}`, "--var", "RP_ID:localhost", "--var", `UPLOAD_SIGNING_SECRET:${copy.signing}`,
+  // Served at its own address, the Worker sees that host (the MCP endpoint and passkeys check it).
+  const args = ["dev", "--port", String(port), "--local-upstream", served?.host ?? `localhost:${port}`, "--persist-to", STATE, "--log-level", "warn",
+    ...(served ? ["--upstream-protocol", "https"] : []),
+    ...(process.env.LEXICOMMONS_IP ? ["--ip", process.env.LEXICOMMONS_IP] : []),
+    "--var", "GATE_ENABLED:false", "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `RP_ID:${served?.rpId ?? "localhost"}`, "--var", `UPLOAD_SIGNING_SECRET:${copy.signing}`,
     "--var", "GOOGLE_CLIENT_ID:", "--var", "DROPBOX_APP_KEY:", "--var", "ONEDRIVE_CLIENT_ID:",
+    // Sign in with Google and GitHub: their apps know only the main site's address.
+    "--var", "GOOGLE_SIGNIN_CLIENT_ID:", "--var", "GITHUB_CLIENT_ID:",
     // No account email: a copy sends none (the main site's Email Sending is for lexicommons.com).
     "--var", "EMAIL_FROM:",
     // A key of your own for the in-app AI (AI section → Connection): it stays in your browser and goes only to its provider.
@@ -201,7 +223,7 @@ async function run() {
     child.unref();
     copy.pid = child.pid;
     save(copy);
-    if (!(await answers(origin, 120))) stop(`The server didn't answer in time. Its log: ${relative(process.cwd(), log)}`);
+    if (!(await answers(here, 120))) stop(`The server didn't answer in time. Its log: ${relative(process.cwd(), log)}`);
     banner();
     say("It's running in the background. Stop it with: npm run local -- stop");
     return;
@@ -210,6 +232,8 @@ async function run() {
   copy.pid = child.pid;
   save(copy);
   let exited = false;
+  // A container stops it with SIGTERM: the server goes too, and this copy's record with it.
+  process.on("SIGTERM", () => child.kill("SIGTERM"));
   child.on("exit", (code) => {
     exited = true;
     const now = load();
@@ -217,7 +241,7 @@ async function run() {
     save(now);
     process.exit(code ?? 0);
   });
-  if (await answers(origin, 120, () => !exited)) banner();
+  if (await answers(here, 120, () => !exited)) banner();
 }
 
 function stopServer() {

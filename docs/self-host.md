@@ -5,7 +5,7 @@ Lexicommons can run entirely on your own computer, from a clone of this repo. No
 ## What you need
 
 - **Git and Node 24 or newer.** Use Node 24.11 or later to avoid warnings from dependencies during install.
-- **macOS or Linux.** It's been run on macOS. Linux should work, but hasn't been tested. On Windows, use WSL.
+- **macOS or Linux.** It's been run on macOS, and on Linux (Debian, Node 24) with no changes. On Windows, use WSL.
 
 ```sh
 git clone <this repo's address> lexicommons
@@ -65,6 +65,8 @@ It deletes `.state-local/`, the folder holding this copy's database and library,
 ## Hosting it somewhere else
 
 It's open source, so you can, but we don't support or test that. `wrangler.jsonc` shows what a Cloudflare deployment uses: a Worker, D1, KV, two R2 buckets, a Durable Object, rate limiters and a cron. You'd have to replace its account, ids, routes and origin, and register your own Google, GitHub, Drive, Dropbox and OneDrive apps or go without them. `public/terms.html` and `public/privacy.html` name the main site's operator, so you'd need your own. The library seeding in `scripts/local/` only writes to local storage.
+
+This fork can serve a copy from a container behind a reverse proxy, at a real https address: `Dockerfile` and `docs/self-host-server.md`.
 
 Never run `npm run deploy` or `wrangler deploy` as they stand: `wrangler.jsonc` is the main site's.
 
